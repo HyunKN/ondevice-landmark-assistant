@@ -21,11 +21,11 @@ The app supports two local search paths over 23 Seoul landmark classes:
 - **Image search:** encode a photo, compare it with class prototypes, and show ranked candidates with a confidence decision.
 - **Text search:** encode a natural-language query, combine semantic and keyword scores, and return matching landmarks.
 
-The final Android handoff uses separate FP16 image and text ONNX encoders. Model metadata, preprocessing parameters, class order, thresholds, and artifact paths are read through a shared serving contract.
+The final Android app uses the **MobileCLIP2-S3** image and text encoders, exported separately as FP16 mixed-precision ONNX models. Model metadata, preprocessing parameters, class order, thresholds, and artifact paths are read through a shared serving contract.
 
 | Supported classes | Main experiment runs | Final model artifacts | Confidence states |
 | ---: | ---: | --- | --- |
-| 23 | 40 (8 configs × 5 folds) | FP16 image/text ONNX | `matched`, `ambiguous`, `out_of_scope`, `low_quality` |
+| 23 | 40 (8 configs × 5 folds) | MobileCLIP2-S3 FP16 mixed image/text ONNX | `matched`, `ambiguous`, `out_of_scope`, `low_quality` |
 
 ## App flow
 
@@ -76,13 +76,36 @@ The curated source is organized by the same engineering sequence:
 
 ![Horizontal bar chart of validation Top-1 across eight training configurations](assets/experiment-comparison.svg)
 
-The primary selection rule was the **five-fold validation mean**. S4 full CE with hard negatives ranked first at **99.05% validation Top-1**; its held-out test Top-1 was **98.67%**, with **97.11% macro F1**. Macro F1 and low-margin counts were supporting signals. Test results were not used to reverse the validation-based selection rule.
+Configurations were ranked by **five-fold validation mean**. S4 full CE with hard negatives ranked first at **99.05%**, followed by S3 full CE at **98.85%**. Macro F1 and low-margin counts were supporting signals, and test results were not used to change this ranking. The model for the app was chosen by considering the ranking together with model size.
 
 These figures measure a small **closed-set** dataset of 23 classes. They are not open-world recognition accuracy.
+
+### Why the app uses S3
+
+| Metric | S3 full CE | S4 full CE |
+| --- | ---: | ---: |
+| Validation Top-1 (five-fold mean) | 98.85% | **99.05%** |
+| Test Top-1 (fixed 961 images, mean of five models) | 98.73% | 98.67% |
+| Test macro F1 | 97.41% | 97.11% |
+| Image encoder parameters | **125.1M** | 321.6M |
+
+S3 was chosen under a rule to prefer the smaller model when the accuracy gap is very small. S4 scored 0.2 percentage points higher on validation, while the S3 image encoder has about 61% fewer parameters. "Very small" was not defined as a specific number, and no statistical test was run on the difference. Parameter counts come from [Apple's MobileCLIP repository](https://github.com/apple/ml-mobileclip).
 
 ## Deployment findings
 
 Sprint 1 dynamic INT8 preserved the tested FP32 embedding direction closely (`cosine mean = 0.99941`) and recorded a `314 ms` warm median on the tested ORT CPU path. The final Sprint 2 Android handoff instead uses FP16 mixed-precision image and text encoders.
+
+### Size of the delivered S3 model
+
+| Weights | FP32 | FP16 mixed |
+| --- | ---: | ---: |
+| Image encoder | about 502 MB | **267 MB** |
+| Text encoder | about 496 MB | **367 MB** |
+| Total | about 998 MB | **634 MB** |
+
+Converting all weights and computation to FP16 increased the output difference from the original model on CPU. The delivered models therefore store only selected weights in FP16 and compute in FP32. On 23 photos, one per class, the FP32 and FP16 mixed models returned the same Top-1 prediction for every photo, and both were correct on 22.
+
+The FP32 sizes are calculated without duplicated data. The export script at the time wrote the same weights to the external data file twice, so the actual FP32 files were 1,004 MB and 992 MB. Removing that duplication is not counted as compression. 1 MB is one million bytes.
 
 ![NPU latency measurements with failed-accuracy warning](assets/npu-evidence.svg)
 
@@ -98,7 +121,8 @@ The tested quantized NPU artifact produced latency measurements, but its accurac
 | Sprint 1 demo app design and implementation | Notification feature |
 | Landmark-recognition architecture and model-to-app integration flow | Suggestion feature |
 | Technical documentation and handoff | App UI design and implementation |
-|  | Initial app-side structure and other app features implemented by team members |
+| Original app idea | Initial app-side structure and other app features implemented by team members |
+| Labeling criteria and prompt design | Training photo selection (shared) |
 
 This repository is a portfolio case study, not a claim that every line of the final team application was written by one person. It includes curated training, prototype and integration source. Model binaries and teammates' final Flutter/Android files are intentionally not copied here; the relevant team commits are linked instead.
 
@@ -107,7 +131,8 @@ This repository is a portfolio case study, not a claim that every line of the fi
 - The reported accuracy is from a small 23-class closed-set dataset.
 - Open-world generalization was not validated.
 - Accuracy of the final FP16 artifacts on an NPU backend was not validated.
-- The final model bundle is large and was not reduced to a shipping-size mobile package.
+- The two encoders total 634 MB of weights, which is still too large for a shipping-size mobile package.
+- The speed and memory use of S3 and S4 were not compared on an Android device.
 - No real-time performance claim is made.
 - The first emulator launch required model copying and session initialization before the app became responsive.
 
@@ -117,6 +142,7 @@ This repository is a portfolio case study, not a claim that every line of the fi
 - [Sprint 2 main experiment matrix](https://landmark-assistant-sprint1.vercel.app/experiments/paper/sprint2-main-matrix-results-2026-06-15.html)
 - [Model serving contract](https://landmark-assistant-sprint1.vercel.app/operations/model-serving-contract.html)
 - [Mobile artifact benchmark](https://landmark-assistant-sprint1.vercel.app/experiments/sprint1-mobile-artifact-benchmark-2026-05-16.html)
+- [S3 manifest and FP16 conversion records delivered to the app](https://github.com/lpcvc-2026-CNU/App/tree/main/assets/mobile_artifacts_fp16)
 - [Flutter on-device app architecture](https://landmark-assistant-sprint1.vercel.app/operations/flutter-ondevice-app-architecture.html)
 - [Team application source](https://github.com/lpcvc-2026-CNU/App)
 
